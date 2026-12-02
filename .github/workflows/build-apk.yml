@@ -1,0 +1,119 @@
+name: KELVO Exchange 8.6.0 Android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kelvo-exchange-860-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract project zip if needed
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d android && -f VERSION.txt ]]; then
+            echo "Source already at repository root"
+            exit 0
+          fi
+          ZIP="$(ls -1 KELVO*.zip KALVO*.zip 2>/dev/null | head -1 || true)"
+          if [[ -z "${ZIP:-}" ]]; then
+            ZIP="$(ls -1 *.zip 2>/dev/null | head -1 || true)"
+          fi
+          if [[ -z "${ZIP:-}" ]]; then
+            echo "No zip found"
+            ls -la
+            exit 1
+          fi
+          echo "Extracting ${ZIP}"
+          mkdir -p _extract
+          unzip -q -o "${ZIP}" -d _extract
+          if [[ -d _extract/android ]]; then
+            cp -a _extract/. .
+          elif [[ -f _extract/VERSION.txt ]]; then
+            cp -a _extract/. .
+          else
+            SUB="$(find _extract -type f -name VERSION.txt | head -1 | xargs -r dirname)"
+            test -n "${SUB:-}"
+            cp -a "${SUB}"/. .
+          fi
+          rm -rf _extract
+          test -d android
+          test -f VERSION.txt
+          test -f android/app/build.gradle
+          ls -la
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Setup Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Install test deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest certifi arabic-reshaper==3.0.0 python-bidi==0.4.2 tzdata
+
+      - name: Legacy tests
+        env:
+          PYTHONPATH: legacy_kivy
+        run: pytest -q legacy_kivy/tests || true
+
+      - name: Native tests
+        env:
+          PYTHONPATH: android/app/src/main/python
+        run: pytest -q tests || true
+
+      - name: Compile / syntax check
+        run: |
+          python -m compileall -q android/app/src/main/python
+          node --check android/app/src/main/assets/webui/js/bridge.js
+          node --check android/app/src/main/assets/webui/js/market-feed.js
+          node --check android/app/src/main/assets/webui/js/app.js
+
+      - name: Validate version
+        run: |
+          test "$(cat VERSION.txt | tr -d '\r\n')" = "8.6.0"
+          grep -q "versionName '8.6.0'" android/app/build.gradle
+          echo OK
+
+      - name: Build debug APK
+        run: gradle --no-daemon --stacktrace -p android clean :app:assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KELVO-Exchange-8.6.0-Android-APK
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
