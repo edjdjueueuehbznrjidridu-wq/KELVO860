@@ -28,9 +28,9 @@ jobs:
             echo "Source already at repository root"
             exit 0
           fi
-          ZIP="$(ls -1 KELVO*.zip KALVO*.zip 2>/dev/null | head -1 || true)"
+          ZIP="$(ls -1 KELVO*.zip KALVO*.zip 2>/dev/null | head -n 1 || true)"
           if [[ -z "${ZIP:-}" ]]; then
-            ZIP="$(ls -1 *.zip 2>/dev/null | head -1 || true)"
+            ZIP="$(ls -1 *.zip 2>/dev/null | head -n 1 || true)"
           fi
           if [[ -z "${ZIP:-}" ]]; then
             echo "No zip found"
@@ -38,21 +38,33 @@ jobs:
             exit 1
           fi
           echo "Extracting ${ZIP}"
+          rm -rf _extract
           mkdir -p _extract
           unzip -q -o "${ZIP}" -d _extract
-          if [[ -d _extract/android ]]; then
-            cp -a _extract/. .
-          elif [[ -f _extract/VERSION.txt ]]; then
-            cp -a _extract/. .
+
+          if [[ -d _extract/android && -f _extract/VERSION.txt ]]; then
+            SOURCE_ROOT="_extract"
+          elif [[ -d _extract/KELVO_EXCHANGE_8.6.0/android ]]; then
+            SOURCE_ROOT="_extract/KELVO_EXCHANGE_8.6.0"
           else
-            SUB="$(find _extract -type f -name VERSION.txt | head -1 | xargs -r dirname)"
-            test -n "${SUB:-}"
-            cp -a "${SUB}"/. .
+            SOURCE_ROOT="$(find _extract -type f -name VERSION.txt -print -quit | xargs dirname)"
           fi
+
+          echo "SOURCE_ROOT=${SOURCE_ROOT}"
+          test -n "${SOURCE_ROOT:-}"
+          test -d "${SOURCE_ROOT}/android"
+          test -f "${SOURCE_ROOT}/VERSION.txt"
+
+          # copy contents to repo root (including hidden)
+          shopt -s dotglob
+          cp -a "${SOURCE_ROOT}"/* .
+          shopt -u dotglob
+
           rm -rf _extract
           test -d android
           test -f VERSION.txt
           test -f android/app/build.gradle
+          echo "Extract OK"
           ls -la
 
       - name: Setup Java 17
@@ -103,7 +115,7 @@ jobs:
 
       - name: Validate version
         run: |
-          test "$(cat VERSION.txt | tr -d '\r\n')" = "8.6.0"
+          test "$(tr -d '\r\n' < VERSION.txt)" = "8.6.0"
           grep -q "versionName '8.6.0'" android/app/build.gradle
           echo OK
 
